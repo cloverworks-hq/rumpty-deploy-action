@@ -64,8 +64,18 @@ validate_target() {
     return 1
   fi
   case "/$value/" in
-    */../*)
-      err "input 'target' must not contain '..' segments"
+    */../* | */./*)
+      err "input 'target' must not contain '.' or '..' segments"
+      return 1
+      ;;
+  esac
+  case $value in
+    *//*)
+      err "input 'target' must not contain empty segments ('//')"
+      return 1
+      ;;
+    */-*)
+      err "input 'target' must not have a path segment starting with '-'"
       return 1
       ;;
   esac
@@ -75,11 +85,21 @@ validate_target() {
   fi
 }
 
-# validate_cli_version accepts X.Y.Z or vX.Y.Z and prints X.Y.Z.
+# MIN_CLI_VERSION is the oldest CLI this action is written against: it quotes
+# each argument of a multi-argument `rumpty exec` command.
+MIN_CLI_VERSION=1.5.0
+
+# validate_cli_version accepts X.Y.Z or vX.Y.Z (>= MIN_CLI_VERSION) and prints X.Y.Z.
 validate_cli_version() {
-  local v=${1#v}
+  local v=${1#v} a b c ma mb mc
   if ! [[ $v =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; then
     err "input 'cli-version' must look like 1.5.0"
+    return 1
+  fi
+  IFS=. read -r a b c <<<"$v"
+  IFS=. read -r ma mb mc <<<"$MIN_CLI_VERSION"
+  if ((10#$a < ma || (10#$a == ma && (10#$b < mb || (10#$b == mb && 10#$c < mc))))); then
+    err "input 'cli-version' must be $MIN_CLI_VERSION or newer"
     return 1
   fi
   printf '%s' "$v"
@@ -109,9 +129,16 @@ parse_sources() {
         return 1
         ;;
     esac
+    if [ "$line" = "/" ]; then
+      err "source '/' is not allowed; name the files or directories to upload"
+      return 1
+    fi
     if [ ! -e "$line" ]; then
       err "source '$line' does not exist (paths are relative to $(pwd))"
       return 1
+    fi
+    if [ -d "$line" ] && [ -e "$line/.git" ]; then
+      printf '::warning title=rumpty-deploy::source %s contains .git, which will be uploaded too (it can hold the checkout token unless actions/checkout uses persist-credentials: false)\n' "${line//'%'/'%25'}" >&2
     fi
     SOURCES+=("$line")
   done <<<"$raw"

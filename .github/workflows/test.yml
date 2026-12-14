@@ -57,6 +57,15 @@ jobs:
           if "$RUNNER_TEMP/tampered/scripts/install-cli.sh"; then
             echo "install accepted a wrong checksum"; exit 1
           fi
+      - name: An unpinned version without cosign is refused
+        if: runner.os == 'Linux'
+        run: |
+          cp -R . "$RUNNER_TEMP/unpinned"
+          rm "$RUNNER_TEMP/unpinned/checksums/1.5.0.txt"
+          if command -v cosign; then echo "cosign unexpectedly present"; exit 1; fi
+          if "$RUNNER_TEMP/unpinned/scripts/install-cli.sh"; then
+            echo "install accepted an unsigned, unpinned version"; exit 1
+          fi
 
   # Runs the action itself with inputs that must be refused, and with a fake
   # key that the API must reject. Needs no secrets.

@@ -23,12 +23,17 @@ We aim to acknowledge reports within 3 business days. Once a fix ships, we publi
 
 **CLI download**
 - The action downloads a pinned Rumpty CLI release over HTTPS and checks its SHA-256 before running it. For the default version, the checksums are pinned in this repository (`checksums/`), so a changed release asset is refused.
-- For other `cli-version` values, the action checks the release's checksums file. If `cosign` is on the runner, it also verifies that file's Sigstore signature from the CLI's release workflow.
+- For other `cli-version` values, the action checks the release's checksums file, and refuses to continue unless `cosign` verifies that file's Sigstore signature from the CLI's release workflow. Versions older than 1.5.0 are refused.
 - There is no option to skip verification.
 
 **Runner**
-- The CLI's short-lived SSH certificate, key and `known_hosts` live in a private temporary directory that is deleted when the step ends. A saved `rumpty login` on a self-hosted runner is not used.
+- The CLI's short-lived SSH certificate, key and `known_hosts` live in a private temporary directory that is deleted when the step ends. The OS keychain is not used. A saved `rumpty login` on a self-hosted runner is not used. If the job is killed mid-step, that directory can stay behind in `RUNNER_TEMP` until the runner cleans it.
 - This repository's own workflows pin third-party actions by commit SHA and use read-only `GITHUB_TOKEN` permissions.
+
+## Known limitations
+
+- **Host keys are trusted on first use, on every run.** The CLI connects with `StrictHostKeyChecking=accept-new`, and each run starts with an empty `known_hosts`. Someone who can intercept the runner's connection to the Rumpty edge (for example hostile DNS or egress on a self-hosted runner) could impersonate the edge and the VM, receive the uploaded files and the after-deploy script, and report success. The API key is not exposed this way: it only goes to the API over TLS. Pinning host keys would need support in the CLI.
+- **Uploads are not atomic.** See the README.
 
 ## Recommendations
 

@@ -5,8 +5,8 @@
 # Verification:
 #   - Versions with a checksums/<version>.txt file in this action are checked
 #     against that pinned file, so a changed release asset is refused.
-#   - Other versions are checked against the release's checksums file. When
-#     cosign is on PATH, that file's Sigstore signature is verified too.
+#   - Other versions are checked against the release's checksums file, whose
+#     Sigstore signature must verify with cosign (which must be on PATH).
 # A mismatch always fails. There is no switch to skip verification.
 set -euo pipefail
 
@@ -43,6 +43,8 @@ sums_name="rumpty-cli_${VERSION}_checksums.txt"
 base_tmp=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 dir=$(mktemp -d "${base_tmp%/}/rumpty-cli.XXXXXXXX")
 mkdir -p "$dir/bin"
+installed=false
+trap '[ "$installed" = true ] || rm -rf -- "$dir"' EXIT
 
 fetch() {
   # $1 = output file, $2 = URL. HTTPS only, including redirects.
@@ -65,23 +67,26 @@ else
     err "could not download ${sums_name}; refusing to install an unverified CLI"
     exit 1
   fi
-  if command -v cosign >/dev/null 2>&1; then
-    if ! fetch "$dir/$sums_name.sigstore.json" "${BASE_URL}/${TAG}/${sums_name}.sigstore.json"; then
-      err "cosign is installed but the signature for ${sums_name} is missing; refusing to install"
-      exit 1
-    fi
-    if ! cosign verify-blob \
-      --bundle "$dir/$sums_name.sigstore.json" \
-      --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${TAG}" \
-      --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-      "$dir/$sums_name" >/dev/null 2>&1; then
-      err "signature verification of ${sums_name} failed; refusing to install"
-      exit 1
-    fi
-    echo "Signature OK"
-  else
-    echo "::notice title=rumpty-deploy::CLI ${TAG} has no checksum pinned in this action; verified against the release checksums file only. Install cosign before this step to also verify its signature."
+  # The checksums file comes from the same release as the archive, so it only
+  # proves integrity. Require its Sigstore signature for authenticity.
+  if ! command -v cosign >/dev/null 2>&1; then
+    err "cli-version ${VERSION} has no checksum pinned in this action, so its release signature must be verified: add sigstore/cosign-installer before this step, or use the default cli-version"
+    exit 1
   fi
+  if ! fetch "$dir/$sums_name.sigstore.json" "${BASE_URL}/${TAG}/${sums_name}.sigstore.json"; then
+    err "the signature for ${sums_name} is missing; refusing to install"
+    exit 1
+  fi
+  if ! cosign verify-blob \
+    --bundle "$dir/$sums_name.sigstore.json" \
+    --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${TAG}" \
+    --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+    "$dir/$sums_name" >"$dir/cosign.log" 2>&1; then
+    cat "$dir/cosign.log" >&2
+    err "signature verification of ${sums_name} failed; refusing to install"
+    exit 1
+  fi
+  echo "Signature OK"
   want=$(expected_sha "$dir/$sums_name" "$archive") || exit 1
   verify_sha "$dir/$archive" "$want" || exit 1
   echo "Checksum OK (release checksums file)"
@@ -97,7 +102,8 @@ if [ -L "$dir/bin/rumpty" ] || [ ! -f "$dir/bin/rumpty" ]; then
   exit 1
 fi
 chmod 0755 "$dir/bin/rumpty"
-rm -f "$dir/$archive" "$dir/$sums_name" "$dir/$sums_name.sigstore.json"
+rm -f "$dir/$archive" "$dir/$sums_name" "$dir/$sums_name.sigstore.json" "$dir/cosign.log"
+installed=true
 
 "$dir/bin/rumpty" --version
 if [ -n "${GITHUB_OUTPUT-}" ]; then

@@ -11,7 +11,8 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 start=$SECONDS
 
-key=${RUMPTY_API_KEY-}
+# Pasted secrets often end with a newline; the CLI trims it too.
+key=$(trim "${RUMPTY_API_KEY-}")
 if [ -z "$key" ]; then
   err "input 'api-key' is empty: pass it from a secret, e.g. api-key: \${{ secrets.RUMPTY_API_KEY }}"
   exit 1
@@ -22,6 +23,7 @@ if has_ctrl "$key"; then
   exit 1
 fi
 printf '::add-mask::%s\n' "$key"
+export RUMPTY_API_KEY="$key"
 unset key
 
 validate_inputs || exit 1
@@ -37,6 +39,8 @@ fi
 export RUMPTY_WORKSPACE="$WS"
 unset RUMPTY_API_URL RUMPTY_LOG_LEVEL
 export RUMPTY_NO_UPDATE_NOTIFIER=1
+# Keep the ephemeral SSH key out of the OS keychain (macOS runners).
+export RUMPTY_NO_KEYCHAIN=1
 
 # Keep the CLI's ephemeral SSH certificate, key and known_hosts in a private
 # temp dir that is removed afterwards, so nothing is left on the runner and no
@@ -44,8 +48,8 @@ export RUMPTY_NO_UPDATE_NOTIFIER=1
 umask 077
 base_tmp=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "${base_tmp%/}/rumpty-deploy.XXXXXXXX")
-export XDG_CONFIG_HOME="$work/config"
-mkdir -p "$XDG_CONFIG_HOME"
+export XDG_CONFIG_HOME="$work/config" TMPDIR="$work/tmp"
+mkdir -p "$XDG_CONFIG_HOME" "$TMPDIR"
 cleanup() { rm -rf -- "$work"; }
 trap cleanup EXIT
 
@@ -129,7 +133,10 @@ exit "$rc"'
   rc=0
   run_cli exec "$VM" -- bash -c "$runner" rumpty-after-deploy "$TARGET" "$remote_name" || rc=$?
   echo "::endgroup::"
-  if [ "$rc" -ne 0 ]; then
+  if [ "$rc" -eq 255 ]; then
+    err "could not run after-deploy on $VM: the connection failed (exit 255). The uploaded script may remain at ~/$remote_name on the VM"
+    exit "$rc"
+  elif [ "$rc" -ne 0 ]; then
     err "after-deploy failed on $VM with exit code $rc (see 'Run after-deploy' above)"
     exit "$rc"
   fi

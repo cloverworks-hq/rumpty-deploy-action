@@ -79,6 +79,16 @@ expect_invalid "target with quote" "may only contain" "${base[@]}" "INPUT_TARGET
 expect_invalid "target with semicolon" "may only contain" "${base[@]}" "INPUT_TARGET=/srv;rm"
 expect_invalid "target with newline" "may only contain" "${base[@]}" "INPUT_TARGET=/srv"$'\n'"x/y"
 expect_invalid "target with dotdot" "'..'" "${base[@]}" INPUT_TARGET=/srv/../etc
+expect_invalid "target dot segment" "'.' or '..'" "${base[@]}" INPUT_TARGET=/.
+expect_invalid "target dot slash" "'.' or '..'" "${base[@]}" INPUT_TARGET=/./
+expect_invalid "target trailing dot" "'.' or '..'" "${base[@]}" INPUT_TARGET=/srv/.
+expect_invalid "target empty segment" "empty segments" "${base[@]}" INPUT_TARGET=//srv
+expect_invalid "target dash segment" "starting with '-'" "${base[@]}" INPUT_TARGET=/-rf
+expect_invalid "source root" "source '/' is not allowed" "${base[@]}" INPUT_SOURCE=/
+expect_invalid "cli version too old" "1.5.0 or newer" "${base[@]}" INPUT_CLI_VERSION=1.4.9
+expect_invalid "cli version 0.x" "1.5.0 or newer" "${base[@]}" INPUT_CLI_VERSION=0.0.10
+expect_valid "cli version newer" "${base[@]}" INPUT_CLI_VERSION=1.10.0
+expect_valid "cli version major" "${base[@]}" INPUT_CLI_VERSION=2.0.0
 expect_invalid "missing source input" "'source' is required" "${base[@]}" INPUT_SOURCE=
 expect_invalid "blank source lines" "'source' is required" "${base[@]}" "INPUT_SOURCE=$(printf '\n  \n')"
 expect_invalid "missing source path" "does not exist" "${base[@]}" INPUT_SOURCE=nope
@@ -126,6 +136,9 @@ printf '%s\n' "$*" >>"$STUB_LOG"
 [ "${RUMPTY_WORKSPACE:-}" = "acme" ] || { echo "stub: workspace not set" >&2; exit 91; }
 [ -n "${XDG_CONFIG_HOME:-}" ] && [ -d "$XDG_CONFIG_HOME" ] || { echo "stub: no private config dir" >&2; exit 92; }
 [ -z "${RUMPTY_API_URL:-}" ] || { echo "stub: api url not cleared" >&2; exit 93; }
+[ "${RUMPTY_NO_KEYCHAIN:-}" = 1 ] || { echo "stub: keychain not disabled" >&2; exit 94; }
+case ${TMPDIR:-} in "$XDG_CONFIG_HOME"/../tmp) ;; *) [ "$(dirname "$TMPDIR")" = "$(dirname "$XDG_CONFIG_HOME")" ] || { echo "stub: TMPDIR not private" >&2; exit 95; } ;; esac
+[ "$RUMPTY_API_KEY" = "$(printf '%s' "$RUMPTY_API_KEY" | tr -d '[:space:]')" ] || { echo "stub: key not trimmed" >&2; exit 96; }
 echo "::warning::injected by remote output"
 cmd=$1; shift
 case $cmd in
@@ -252,6 +265,18 @@ $tmp/home/srv/app"
   run_deploy "" "RUMPTY_API_KEY=abc"$'\n'"secretpart" && rc=0 || rc=$?
   check "multi-line api key refused" test "$rc" -ne 0
   if out_has secretpart; then bad "multi-line api key not printed"; else ok "multi-line api key not printed"; fi
+
+  # A pasted key with a trailing newline works and is still never printed.
+  run_deploy "" "RUMPTY_API_KEY=$KEY"$'\n' && rc=0 || rc=$?
+  check "trailing newline in api key accepted" test "$rc" -eq 0
+  if grep -v '^::add-mask::' "$tmp/out" | grep -qF "$KEY"; then bad "trimmed api key not printed"; else ok "trimmed api key not printed"; fi
+
+  # A connection failure on the after-deploy exec is reported as such.
+  printf '#!/usr/bin/env bash\ncase "$*" in exec*" rumpty-after-deploy "*) exit 255 ;; esac\nexec "%s" "$@"\n' "$stub" >"$tmp/flaky"
+  chmod +x "$tmp/flaky"
+  run_deploy 'true' "RUMPTY_BIN=$tmp/flaky" && rc=0 || rc=$?
+  check "connection failure exit 255" test "$rc" -eq 255
+  check "connection failure explained" out_has 'the connection failed (exit 255)'
 
   # A target that exists as a file is refused by the remote check.
   : >"$tmp/afile"

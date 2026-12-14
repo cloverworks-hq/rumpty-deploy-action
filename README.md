@@ -19,8 +19,11 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    concurrency: deploy-web-1
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build
         run: npm ci && npm run build
@@ -55,10 +58,10 @@ jobs:
 
 ## How it works
 
-1. Downloads the Rumpty CLI release for the runner (Linux x64/arm64 or macOS) and verifies its SHA-256. The checksums for the default version are pinned in this action. The action refuses to run a download that doesn't match.
+1. Downloads the Rumpty CLI release for the runner (Linux x64/arm64 or macOS) and verifies its SHA-256 against checksums pinned in this action. A download that doesn't match is refused. For a `cli-version` with no pinned checksums, the release's signature must verify with `cosign`, so add [`sigstore/cosign-installer`](https://github.com/sigstore/cosign-installer) before this step.
 2. Creates `target` on the VM if it's missing. If the guest user can't create it (for example under `/var/www`), the action uses passwordless `sudo` to create it and hands it to the guest user.
 3. Copies each `source` into `target`. The CLI uses rsync, and falls back to scp when rsync is missing.
-4. Uploads `after-deploy` as a file and runs it with `bash -euo pipefail` from the `target` directory, then deletes it.
+4. Uploads `after-deploy` as a file to the guest user's home directory, runs it with `bash -euo pipefail` from the `target` directory, then deletes it. If the connection drops before it runs, the file can stay behind as `~/.rumpty-after-deploy-*.sh`.
 
 The step fails with a clear message when any of these fail. The remote output is shown in the job log.
 
@@ -67,16 +70,23 @@ The step fails with a clear message when any of these fail. The remote output is
 - `dist` copies the directory itself, so you get `target/dist/...`.
 - `dist/` copies its contents, so you get `target/...`. This follows rsync's rules. If the VM has no rsync and the CLI falls back to scp, a trailing slash is ignored and the directory itself is copied.
 - List several paths on separate lines. Globs are not expanded. Paths must exist, must not start with `-`, and must not contain `:`.
+- Relative paths resolve against the workspace (`GITHUB_WORKSPACE`). `defaults.run.working-directory` doesn't apply. Absolute paths work too, but `/` is refused.
+- Upload only build output. A directory that holds `.git` also uploads `.git/config`, which contains the checkout token unless `actions/checkout` uses `persist-credentials: false`. The action warns when that happens.
+- rsync copies symlinks as symlinks. The scp fallback follows them, and copies whatever they point to.
 
 ### Target
 
-`target` must be an absolute path made of letters, digits and `. _ / @ + = , -`. It can't contain spaces, quotes, `..` or shell characters, and it can't be `/`.
+`target` must be an absolute path made of letters, digits and `. _ / @ + = , -`. It can't contain spaces, quotes or shell characters, `.` or `..` segments, `//`, or segments that start with `-`, and it can't be `/`.
+
+### Deploys are not atomic
+
+Files are copied in place, and files you delete from the source stay on the VM. A failed copy can leave the target half updated. Two runs deploying to the same VM at once interleave. Add `concurrency: deploy-<vm>` to the job to serialise them. For atomic deploys, upload into a new release directory and switch a symlink in `after-deploy`.
 
 ### After-deploy
 
 - The script reaches the VM byte for byte. Quotes, `$`, backticks and multiple lines are all safe.
 - It runs with `bash -euo pipefail`, so the first failing command stops it and fails the step with the script's exit code.
-- It runs as the VM's guest user. Use `sudo` for system changes.
+- It runs as the VM's guest user. Use `sudo` for system changes. The guest user's login shell must be POSIX-compatible (bash, dash or sh), which is the default on Ubuntu and Debian.
 - It is not a login shell, so tools that `~/.profile` adds to `PATH` (such as nvm) need their full path or `bash -lc '...'`.
 - GitHub expands `${{ ... }}` expressions in your workflow before the action runs. Don't put secrets into the script that way unless you mean to send them to the VM.
 
@@ -160,6 +170,8 @@ jobs:
         vm: [web-1, web-2, web-3]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: npm ci && npm run build
       - uses: cloverworks-hq/rumpty-deploy-action@v1
         with:
