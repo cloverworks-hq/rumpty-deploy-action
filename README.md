@@ -203,10 +203,12 @@ Then authorise the public key on each VM:
 - For an existing VM, append it to the guest user's `~/.ssh/authorized_keys`:
 
   ```bash
-  rumpty exec web-1 -- sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < rumpty-deploy.pub
+  rumpty exec web-1 -- sh -c 'umask 077; mkdir -p ~/.ssh; f=~/.ssh/authorized_keys
+    if [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ]; then echo >> "$f"; fi
+    printf "%s\n" "$1" >> "$f"' _ "$(cat rumpty-deploy.pub)"
   ```
 
-Add the contents of `rumpty-deploy` (the private key) to your repository as the secret `RUMPTY_SSH_KEY`, then delete the local copy. The action loads it into a private `ssh-agent` for the step and never writes it to disk.
+Add the contents of `rumpty-deploy` (the private key) to your repository as the secret `RUMPTY_SSH_KEY`, then delete the local copy. The action loads it into a private `ssh-agent` for the step and doesn't write it to disk.
 
 ## Create an API key
 

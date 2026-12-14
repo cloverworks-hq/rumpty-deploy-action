@@ -37,10 +37,19 @@ if [ -z "$(trim "$ssh_key")" ]; then
   exit 1
 fi
 HAS_SSH_KEY=true
-while IFS= read -r line; do
+# Mask each line. No here-string or here-doc: bash may back those with a temp
+# file, which would put the key on disk. Header lines and very short
+# fragments are skipped so they don't blank unrelated log text.
+old_ifs=$IFS
+IFS=$'\n'
+set -f
+for line in $ssh_key; do
   line=$(trim "$line")
-  [ -n "$line" ] && printf '::add-mask::%s\n' "$line"
-done <<<"$ssh_key"
+  case $line in -----*) continue ;; esac
+  [ "${#line}" -ge 8 ] && printf '::add-mask::%s\n' "$line"
+done
+set +f
+IFS=$old_ifs
 
 validate_inputs || exit 1
 
@@ -81,12 +90,14 @@ unset SSH_AUTH_SOCK SSH_AGENT_PID
 # Unix socket paths are limited to ~100 bytes, so the agent gets a short
 # private directory of its own instead of one under RUNNER_TEMP.
 agent_dir=$(mktemp -d /tmp/rda.XXXXXXXX)
-if ! agent_env=$(ssh-agent -s -a "$agent_dir/agent.sock" 2>&1); then
-  err "could not start ssh-agent: $agent_env"
+# The agent must not inherit the API key, and the key it holds expires on its
+# own if the job is killed before cleanup runs.
+if ! agent_env=$(env -u RUMPTY_API_KEY ssh-agent -s -a "$agent_dir/agent.sock" 2>"$work/ssh-agent.log"); then
+  err "could not start ssh-agent: $(head -c 200 "$work/ssh-agent.log" | tr -d '\n')"
   exit 1
 fi
 eval "$agent_env" >/dev/null
-if ! printf '%s\n' "$ssh_key" | ssh-add -q - 2>"$work/ssh-add.log"; then
+if ! printf '%s\n' "$ssh_key" | SSH_ASKPASS_REQUIRE=never ssh-add -q -t 3600 - 2>"$work/ssh-add.log"; then
   err "input 'ssh-key' could not be loaded: it must be an unencrypted OpenSSH or PEM private key ($(head -c 200 "$work/ssh-add.log" | tr -d '\n'))"
   exit 1
 fi

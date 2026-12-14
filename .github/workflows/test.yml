@@ -125,6 +125,8 @@ jobs:
           vm: example
           source: README.md
           target: /srv/app
+      # A throwaway key, never authorised anywhere. Passing it as a step
+      # output (not a secret) means the runner prints it; that's fine here.
       - name: Throwaway SSH key
         id: k
         run: |

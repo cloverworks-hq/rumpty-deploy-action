@@ -139,6 +139,7 @@ printf '%s\n' "$*" >>"$STUB_LOG"
 [ -z "${RUMPTY_API_URL:-}" ] || { echo "stub: api url not cleared" >&2; exit 93; }
 [ -z "${INPUT_SSH_KEY+x}" ] || { echo "stub: ssh key leaked into the CLI env" >&2; exit 97; }
 [ -S "${SSH_AUTH_SOCK:-}" ] && ssh-add -l >/dev/null || { echo "stub: no key in ssh-agent" >&2; exit 98; }
+case $SSH_AUTH_SOCK in */caller-agent.sock) echo "stub: caller's agent used" >&2; exit 99 ;; esac
 printf '%s\n' "$SSH_AGENT_PID" >"$STUB_LOG.agent"
 [ "${RUMPTY_NO_KEYCHAIN:-}" = 1 ] || { echo "stub: keychain not disabled" >&2; exit 94; }
 case ${TMPDIR:-} in "$XDG_CONFIG_HOME"/../tmp) ;; *) [ "$(dirname "$TMPDIR")" = "$(dirname "$XDG_CONFIG_HOME")" ] || { echo "stub: TMPDIR not private" >&2; exit 95; } ;; esac
@@ -177,6 +178,7 @@ run_deploy() {
   (
     export STUB_LOG="$tmp/log" FAKE_HOME="$tmp/home" RUMPTY_BIN="$stub"
     export RUMPTY_API_KEY="$KEY" RUMPTY_API_URL=https://attacker.invalid INPUT_SSH_KEY="$SSH_KEY"
+    export SSH_AUTH_SOCK="$tmp/caller-agent.sock" SSH_AGENT_PID=1
     export INPUT_WORKSPACE=acme INPUT_VM=web-1 INPUT_TARGET="$tmp/home/srv/app"
     export INPUT_SOURCE=$'dist\nserver.js' INPUT_AFTER_DEPLOY="$after"
     export GITHUB_OUTPUT="$tmp/gh_output" RUNNER_TEMP="$tmp/runner"
@@ -231,7 +233,11 @@ $tmp/home/srv/app"
   if grep -rqF "$KEY" "$tmp/home" "$tmp/runner" "$tmp/log"; then bad "api key not written to disk"; else ok "api key not written to disk"; fi
   if grep -v '^::add-mask::' "$tmp/out" | grep -qF "$SSH_KEY_LINE"; then bad "ssh key not printed"; else ok "ssh key not printed"; fi
   check "ssh key lines masked" grep -qxF "::add-mask::$SSH_KEY_LINE" "$tmp/out"
+  if grep -q '^::add-mask::-----' "$tmp/out"; then bad "key header lines not masked"; else ok "key header lines not masked"; fi
   if grep -rqF "$SSH_KEY_LINE" "$tmp/home" "$tmp/runner" "$tmp/log"; then bad "ssh key not written to disk"; else ok "ssh key not written to disk"; fi
+  # Structural guard: a here-string or here-doc in deploy.sh could be backed by
+  # a temp file and put the key on disk.
+  if grep -nE '<<' "$root/scripts/deploy.sh" | grep -v '^[0-9]*:#'; then bad "no here-strings in deploy.sh"; else ok "no here-strings in deploy.sh"; fi
   agent_pid=$(head -n1 "$tmp/log.agent")
   if [ -n "$agent_pid" ] && ! kill -0 "$agent_pid" 2>/dev/null; then ok "ssh-agent stopped"; else bad "ssh-agent stopped ($agent_pid)"; fi
   # Every line the CLI prints must fall inside a stop-commands block.
