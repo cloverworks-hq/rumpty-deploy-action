@@ -167,6 +167,10 @@ validate_inputs() {
     err "input 'api-key' is required: pass it from a secret, e.g. api-key: \${{ secrets.RUMPTY_API_KEY }}"
     return 1
   fi
+  if [ "${HAS_SSH_KEY-}" != "true" ] && [ -z "${INPUT_SSH_KEY-}" ]; then
+    err "input 'ssh-key' is required: a private key whose public key is on the VM, from a secret, e.g. ssh-key: \${{ secrets.RUMPTY_SSH_KEY }}"
+    return 1
+  fi
 }
 
 # sha256_of prints the SHA-256 of file $1.

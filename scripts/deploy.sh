@@ -26,6 +26,22 @@ printf '::add-mask::%s\n' "$key"
 export RUMPTY_API_KEY="$key"
 unset key
 
+# The SSH private key logs in to the VM itself (the Rumpty certificate only
+# opens the tunnel). It is masked line by line, loaded into a private
+# ssh-agent from stdin, and never written to disk or passed to the CLI.
+ssh_key=${INPUT_SSH_KEY-}
+unset INPUT_SSH_KEY
+ssh_key=${ssh_key//$'\r'/}
+if [ -z "$(trim "$ssh_key")" ]; then
+  err "input 'ssh-key' is empty: pass a private key whose public key is on the VM, e.g. ssh-key: \${{ secrets.RUMPTY_SSH_KEY }}"
+  exit 1
+fi
+HAS_SSH_KEY=true
+while IFS= read -r line; do
+  line=$(trim "$line")
+  [ -n "$line" ] && printf '::add-mask::%s\n' "$line"
+done <<<"$ssh_key"
+
 validate_inputs || exit 1
 
 RUMPTY=${RUMPTY_BIN-}
@@ -50,8 +66,31 @@ base_tmp=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "${base_tmp%/}/rumpty-deploy.XXXXXXXX")
 export XDG_CONFIG_HOME="$work/config" TMPDIR="$work/tmp"
 mkdir -p "$XDG_CONFIG_HOME" "$TMPDIR"
-cleanup() { rm -rf -- "$work"; }
+agent_dir=""
+cleanup() {
+  if [ -n "${SSH_AGENT_PID-}" ]; then kill "$SSH_AGENT_PID" 2>/dev/null || true; fi
+  rm -rf -- "$work" ${agent_dir:+"$agent_dir"}
+}
 trap cleanup EXIT
+
+if ! command -v ssh-agent >/dev/null 2>&1 || ! command -v ssh-add >/dev/null 2>&1; then
+  err "ssh-agent and ssh-add are needed on the runner (OpenSSH client)"
+  exit 1
+fi
+unset SSH_AUTH_SOCK SSH_AGENT_PID
+# Unix socket paths are limited to ~100 bytes, so the agent gets a short
+# private directory of its own instead of one under RUNNER_TEMP.
+agent_dir=$(mktemp -d /tmp/rda.XXXXXXXX)
+if ! agent_env=$(ssh-agent -s -a "$agent_dir/agent.sock" 2>&1); then
+  err "could not start ssh-agent: $agent_env"
+  exit 1
+fi
+eval "$agent_env" >/dev/null
+if ! printf '%s\n' "$ssh_key" | ssh-add -q - 2>"$work/ssh-add.log"; then
+  err "input 'ssh-key' could not be loaded: it must be an unencrypted OpenSSH or PEM private key ($(head -c 200 "$work/ssh-add.log" | tr -d '\n'))"
+  exit 1
+fi
+unset ssh_key
 
 # Remote output must not be able to issue workflow commands (::set-output::,
 # ::add-mask::, ...). Pause command processing around every CLI call.

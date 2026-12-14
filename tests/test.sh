@@ -37,7 +37,7 @@ expect_valid() {
   local name=$1
   shift
   if (
-    unset INPUT_VM INPUT_WORKSPACE INPUT_TARGET INPUT_SOURCE INPUT_CLI_VERSION HAS_API_KEY RUMPTY_API_KEY
+    unset INPUT_VM INPUT_WORKSPACE INPUT_TARGET INPUT_SOURCE INPUT_CLI_VERSION HAS_API_KEY RUMPTY_API_KEY HAS_SSH_KEY INPUT_SSH_KEY
     for kv in "$@"; do export "${kv?}"; done
     validate_inputs
   ) 2>/dev/null; then ok "$name"; else bad "$name"; fi
@@ -47,7 +47,7 @@ expect_invalid() {
   local name=$1 want=$2 out
   shift 2
   if out=$(
-    unset INPUT_VM INPUT_WORKSPACE INPUT_TARGET INPUT_SOURCE INPUT_CLI_VERSION HAS_API_KEY RUMPTY_API_KEY
+    unset INPUT_VM INPUT_WORKSPACE INPUT_TARGET INPUT_SOURCE INPUT_CLI_VERSION HAS_API_KEY RUMPTY_API_KEY HAS_SSH_KEY INPUT_SSH_KEY
     for kv in "$@"; do export "${kv?}"; done
     validate_inputs 2>&1
   ); then
@@ -59,14 +59,14 @@ expect_invalid() {
   fi
 }
 
-base=(HAS_API_KEY=true INPUT_WORKSPACE=acme-01 INPUT_VM=web-1 INPUT_TARGET=/srv/app INPUT_SOURCE=dist)
+base=(HAS_API_KEY=true HAS_SSH_KEY=true INPUT_WORKSPACE=acme-01 INPUT_VM=web-1 INPUT_TARGET=/srv/app INPUT_SOURCE=dist)
 
 expect_valid "valid inputs" "${base[@]}"
 expect_valid "multiple sources with blanks and CRLF" "${base[@]}" "INPUT_SOURCE=$(printf ' dist/ \r\n\nserver.js\n')"
 expect_valid "target trailing slash" "${base[@]}" INPUT_TARGET=/srv/app/
 expect_valid "cli version with v" "${base[@]}" INPUT_CLI_VERSION=v1.5.0
 expect_valid "vm uid" "${base[@]}" INPUT_VM=01a0f81f-941b-7421-bb05-3dc15397769c
-expect_valid "api key via env" INPUT_WORKSPACE=acme INPUT_VM=web INPUT_TARGET=/srv INPUT_SOURCE=dist RUMPTY_API_KEY=x
+expect_valid "keys via env" INPUT_WORKSPACE=acme INPUT_VM=web INPUT_TARGET=/srv INPUT_SOURCE=dist RUMPTY_API_KEY=x INPUT_SSH_KEY=y
 
 expect_invalid "empty target" "'target' is required" "${base[@]}" INPUT_TARGET=
 expect_invalid "whitespace target" "'target' is required" "${base[@]}" "INPUT_TARGET=   "
@@ -101,7 +101,8 @@ expect_invalid "vm with colon" "'vm' must be" "${base[@]}" INPUT_VM=a:b
 expect_invalid "vm with space" "'vm' must be" "${base[@]}" "INPUT_VM=a b"
 expect_invalid "empty workspace" "'workspace' is required" "${base[@]}" INPUT_WORKSPACE=
 expect_invalid "workspace injection" "'workspace' must be" "${base[@]}" "INPUT_WORKSPACE=x;id"
-expect_invalid "missing api key" "'api-key' is required" INPUT_WORKSPACE=acme INPUT_VM=web INPUT_TARGET=/srv INPUT_SOURCE=dist HAS_API_KEY=false
+expect_invalid "missing api key" "'api-key' is required" INPUT_WORKSPACE=acme INPUT_VM=web INPUT_TARGET=/srv INPUT_SOURCE=dist HAS_API_KEY=false HAS_SSH_KEY=true
+expect_invalid "missing ssh key" "'ssh-key' is required" INPUT_WORKSPACE=acme INPUT_VM=web INPUT_TARGET=/srv INPUT_SOURCE=dist HAS_API_KEY=true HAS_SSH_KEY=false
 expect_invalid "bad cli version" "'cli-version'" "${base[@]}" INPUT_CLI_VERSION=latest
 expect_invalid "cli version path" "'cli-version'" "${base[@]}" "INPUT_CLI_VERSION=1.5.0/../../x"
 
@@ -136,6 +137,9 @@ printf '%s\n' "$*" >>"$STUB_LOG"
 [ "${RUMPTY_WORKSPACE:-}" = "acme" ] || { echo "stub: workspace not set" >&2; exit 91; }
 [ -n "${XDG_CONFIG_HOME:-}" ] && [ -d "$XDG_CONFIG_HOME" ] || { echo "stub: no private config dir" >&2; exit 92; }
 [ -z "${RUMPTY_API_URL:-}" ] || { echo "stub: api url not cleared" >&2; exit 93; }
+[ -z "${INPUT_SSH_KEY+x}" ] || { echo "stub: ssh key leaked into the CLI env" >&2; exit 97; }
+[ -S "${SSH_AUTH_SOCK:-}" ] && ssh-add -l >/dev/null || { echo "stub: no key in ssh-agent" >&2; exit 98; }
+printf '%s\n' "$SSH_AGENT_PID" >"$STUB_LOG.agent"
 [ "${RUMPTY_NO_KEYCHAIN:-}" = 1 ] || { echo "stub: keychain not disabled" >&2; exit 94; }
 case ${TMPDIR:-} in "$XDG_CONFIG_HOME"/../tmp) ;; *) [ "$(dirname "$TMPDIR")" = "$(dirname "$XDG_CONFIG_HOME")" ] || { echo "stub: TMPDIR not private" >&2; exit 95; } ;; esac
 [ "$RUMPTY_API_KEY" = "$(printf '%s' "$RUMPTY_API_KEY" | tr -d '[:space:]')" ] || { echo "stub: key not trimmed" >&2; exit 96; }
@@ -160,6 +164,9 @@ STUB
 chmod +x "$stub"
 
 KEY="rk_test_$(random_hex)"
+ssh-keygen -q -t ed25519 -N '' -C test -f "$tmp/id_test"
+SSH_KEY=$(cat "$tmp/id_test")
+SSH_KEY_LINE=$(sed -n 2p "$tmp/id_test")
 run_deploy() {
   # $1 = after-deploy script; extra VAR=value pairs follow.
   local after=$1
@@ -169,7 +176,7 @@ run_deploy() {
   : >"$tmp/log"
   (
     export STUB_LOG="$tmp/log" FAKE_HOME="$tmp/home" RUMPTY_BIN="$stub"
-    export RUMPTY_API_KEY="$KEY" RUMPTY_API_URL=https://attacker.invalid
+    export RUMPTY_API_KEY="$KEY" RUMPTY_API_URL=https://attacker.invalid INPUT_SSH_KEY="$SSH_KEY"
     export INPUT_WORKSPACE=acme INPUT_VM=web-1 INPUT_TARGET="$tmp/home/srv/app"
     export INPUT_SOURCE=$'dist\nserver.js' INPUT_AFTER_DEPLOY="$after"
     export GITHUB_OUTPUT="$tmp/gh_output" RUNNER_TEMP="$tmp/runner"
@@ -222,6 +229,11 @@ $tmp/home/srv/app"
   if grep -v '^::add-mask::' "$tmp/out" | grep -qF "$KEY"; then bad "api key not printed"; else ok "api key not printed"; fi
   check "api key masked once" test "$(grep -c "^::add-mask::$KEY\$" "$tmp/out")" -eq 1
   if grep -rqF "$KEY" "$tmp/home" "$tmp/runner" "$tmp/log"; then bad "api key not written to disk"; else ok "api key not written to disk"; fi
+  if grep -v '^::add-mask::' "$tmp/out" | grep -qF "$SSH_KEY_LINE"; then bad "ssh key not printed"; else ok "ssh key not printed"; fi
+  check "ssh key lines masked" grep -qxF "::add-mask::$SSH_KEY_LINE" "$tmp/out"
+  if grep -rqF "$SSH_KEY_LINE" "$tmp/home" "$tmp/runner" "$tmp/log"; then bad "ssh key not written to disk"; else ok "ssh key not written to disk"; fi
+  agent_pid=$(head -n1 "$tmp/log.agent")
+  if [ -n "$agent_pid" ] && ! kill -0 "$agent_pid" 2>/dev/null; then ok "ssh-agent stopped"; else bad "ssh-agent stopped ($agent_pid)"; fi
   # Every line the CLI prints must fall inside a stop-commands block.
   check "remote output cannot issue workflow commands" awk '
     /^::stop-commands::[0-9a-f]{32}$/ { s = 1; next }
@@ -277,6 +289,18 @@ $tmp/home/srv/app"
   run_deploy 'true' "RUMPTY_BIN=$tmp/flaky" && rc=0 || rc=$?
   check "connection failure exit 255" test "$rc" -eq 255
   check "connection failure explained" out_has 'the connection failed (exit 255)'
+
+  # A missing or unusable ssh key is refused without printing it.
+  run_deploy "" "INPUT_SSH_KEY=" && rc=0 || rc=$?
+  check "empty ssh key refused" test "$rc" -ne 0
+  check "empty ssh key explained" out_has "'ssh-key' is empty"
+  run_deploy "" "INPUT_SSH_KEY=not-a-key-secretpart" && rc=0 || rc=$?
+  check "invalid ssh key refused" test "$rc" -ne 0
+  check "invalid ssh key explained" out_has "'ssh-key' could not be loaded"
+  if grep -v '^::add-mask::' "$tmp/out" | grep -q secretpart; then bad "invalid ssh key not printed"; else ok "invalid ssh key not printed"; fi
+  crlf_key=${SSH_KEY//$'\n'/$'\r\n'}$'\r\n'
+  run_deploy "" "INPUT_SSH_KEY=$crlf_key" && rc=0 || rc=$?
+  check "CRLF ssh key accepted" test "$rc" -eq 0
 
   # A target that exists as a file is refused by the remote check.
   : >"$tmp/afile"

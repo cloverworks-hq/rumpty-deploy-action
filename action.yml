@@ -1,5 +1,5 @@
 name: Rumpty Deploy
-description: Deploy files to a RumptyCloud VM through the Rumpty tunnel. No public IP or open SSH port needed.
+description: Deploy files to a RumptyCloud VM through the Rumpty tunnel. No public IP or open port needed.
 author: Cloverworks
 branding:
   icon: upload-cloud
@@ -8,6 +8,9 @@ branding:
 inputs:
   api-key:
     description: Rumpty API key. Always pass it from a secret, e.g. secrets.RUMPTY_API_KEY.
+    required: true
+  ssh-key:
+    description: Unencrypted SSH private key whose public key is installed on the VM (the guest user's authorized_keys). Always pass it from a secret, e.g. secrets.RUMPTY_SSH_KEY.
     required: true
   workspace:
     description: Workspace slug the VM belongs to.
@@ -43,6 +46,7 @@ runs:
       shell: bash
       env:
         HAS_API_KEY: ${{ inputs.api-key != '' }}
+        HAS_SSH_KEY: ${{ inputs.ssh-key != '' }}
         INPUT_WORKSPACE: ${{ inputs.workspace }}
         INPUT_VM: ${{ inputs.vm }}
         INPUT_SOURCE: ${{ inputs.source }}
@@ -62,6 +66,7 @@ runs:
       shell: bash
       env:
         RUMPTY_API_KEY: ${{ inputs.api-key }}
+        INPUT_SSH_KEY: ${{ inputs.ssh-key }}
         RUMPTY_BIN: ${{ steps.install.outputs.bin }}
         INPUT_WORKSPACE: ${{ inputs.workspace }}
         INPUT_VM: ${{ inputs.vm }}

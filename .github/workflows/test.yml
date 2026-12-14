@@ -80,6 +80,7 @@ jobs:
         uses: ./
         with:
           api-key: not-a-real-key
+          ssh-key: not-a-real-key
           workspace: example
           vm: example
           source: README.md
@@ -89,6 +90,7 @@ jobs:
         uses: ./
         with:
           api-key: not-a-real-key
+          ssh-key: not-a-real-key
           workspace: example
           vm: example
           source: does-not-exist
@@ -98,6 +100,7 @@ jobs:
         uses: ./
         with:
           api-key: not-a-real-key
+          ssh-key: not-a-real-key
           workspace: example
           vm: example
           source: README.md
@@ -107,15 +110,33 @@ jobs:
         uses: ./
         with:
           api-key: ""
+          ssh-key: not-a-real-key
           workspace: example
           vm: example
           source: README.md
           target: /srv/app
+      - id: missing-ssh-key
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: not-a-real-key
+          ssh-key: ""
+          workspace: example
+          vm: example
+          source: README.md
+          target: /srv/app
+      - name: Throwaway SSH key
+        id: k
+        run: |
+          ssh-keygen -q -t ed25519 -N '' -C ci -f "$RUNNER_TEMP/id_ci"
+          { echo 'key<<EOF_KEY'; cat "$RUNNER_TEMP/id_ci"; echo 'EOF_KEY'; } >>"$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/id_ci" "$RUNNER_TEMP/id_ci.pub"
       - id: fake-key
         continue-on-error: true
         uses: ./
         with:
           api-key: rk_not_a_real_key
+          ssh-key: ${{ steps.k.outputs.key }}
           workspace: example
           vm: example
           source: README.md
@@ -128,7 +149,8 @@ jobs:
           C: ${{ steps.injection-in-target.outcome }}
           D: ${{ steps.empty-key.outcome }}
           E: ${{ steps.fake-key.outcome }}
+          F: ${{ steps.missing-ssh-key.outcome }}
         run: |
-          echo "relative-target=$A missing-source=$B injection-in-target=$C empty-key=$D fake-key=$E"
-          for o in "$A" "$B" "$C" "$D" "$E"; do test "$o" = failure; done
+          echo "relative-target=$A missing-source=$B injection-in-target=$C empty-key=$D fake-key=$E missing-ssh-key=$F"
+          for o in "$A" "$B" "$C" "$D" "$E" "$F"; do test "$o" = failure; done
           test ! -e /tmp/pwned

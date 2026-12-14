@@ -1,5 +1,6 @@
-# Manual end-to-end test against a real VM. Needs the repository secret
-# RUMPTY_API_KEY (an API key for the workspace below). It deploys a small Node
+# Manual end-to-end test against a real VM. Needs the repository secrets
+# RUMPTY_API_KEY (an API key for the workspace below) and RUMPTY_SSH_KEY (a
+# private key whose public key is in the VM's authorized_keys). It deploys a small Node
 # app behind nginx, checks it answers, checks that special characters in
 # after-deploy survive, and checks that a failing after-deploy fails the step.
 name: e2e
@@ -40,6 +41,7 @@ jobs:
         uses: ./
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: ${{ inputs.workspace }}
           vm: ${{ inputs.vm }}
           source: tests/e2e/app/
@@ -65,6 +67,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: ${{ inputs.workspace }}
           vm: ${{ inputs.vm }}
           source: tests/e2e/app/version.txt
@@ -83,6 +86,7 @@ jobs:
         uses: ./
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: ${{ inputs.workspace }}
           vm: ${{ inputs.vm }}
           source: tests/e2e/app/version.txt
@@ -107,6 +111,7 @@ jobs:
         uses: ./
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: ${{ inputs.workspace }}
           vm: ${{ inputs.vm }}
           source: tests/e2e/app/version.txt

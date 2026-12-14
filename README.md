@@ -2,12 +2,13 @@
 
 A GitHub Action that deploys files to a [RumptyCloud](https://rumptycloud.com) VM and runs a script there afterwards.
 
-RumptyCloud VMs have no public IP by default, so actions that SSH to port 22 (such as `appleboy/scp-action`) time out. This action uses the [Rumpty CLI](https://github.com/cloverworks-hq/rumpty-cli) instead. The CLI reaches the VM through the Rumpty tunnel with a short-lived SSH certificate. You don't need a public IP, an open port or an SSH key in your secrets.
+RumptyCloud VMs have no public IP by default, so actions that SSH to port 22 (such as `appleboy/scp-action`) time out. This action uses the [Rumpty CLI](https://github.com/cloverworks-hq/rumpty-cli) instead. The CLI opens the Rumpty tunnel with your API key and a short-lived certificate, then logs in to the VM with an SSH key installed on it. You don't need a public IP or an open port.
 
 ## Quick start
 
 1. [Create an API key](#create-an-api-key) and add it to your repository as the secret `RUMPTY_API_KEY` (**Settings → Secrets and variables → Actions**).
-2. Add a workflow:
+2. [Set up a deploy SSH key](#set-up-a-deploy-ssh-key) and add its private key as the secret `RUMPTY_SSH_KEY`.
+3. Add a workflow:
 
 ```yaml
 name: Deploy
@@ -31,6 +32,7 @@ jobs:
       - uses: cloverworks-hq/rumpty-deploy-action@v1
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: my-workspace-slug
           vm: web-1
           source: dist/
@@ -43,6 +45,7 @@ jobs:
 | Input | Required | Default | Description |
 |---|---|---|---|
 | `api-key` | yes | | Rumpty API key. Always pass it from a secret. |
+| `ssh-key` | yes | | Unencrypted SSH private key whose public key is in the guest user's `authorized_keys` on the VM. Always pass it from a secret. |
 | `workspace` | yes | | Workspace slug the VM belongs to. |
 | `vm` | yes | | VM name or id. |
 | `source` | yes | | Local paths to upload, one per line, relative to the workspace. |
@@ -100,6 +103,7 @@ Deploy the app, install Node and nginx on the first run, and restart the app on 
       - uses: cloverworks-hq/rumpty-deploy-action@v1
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: my-workspace-slug
           vm: web-1
           source: |
@@ -143,6 +147,7 @@ The trailing slash on `deploy/` puts both files directly in `/srv/app`. To reach
       - uses: cloverworks-hq/rumpty-deploy-action@v1
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: my-workspace-slug
           vm: app-1
           source: |
@@ -176,12 +181,32 @@ jobs:
       - uses: cloverworks-hq/rumpty-deploy-action@v1
         with:
           api-key: ${{ secrets.RUMPTY_API_KEY }}
+          ssh-key: ${{ secrets.RUMPTY_SSH_KEY }}
           workspace: my-workspace-slug
           vm: ${{ matrix.vm }}
           source: dist/
           target: /var/www/app
           after-deploy: sudo systemctl reload nginx
 ```
+
+## Set up a deploy SSH key
+
+The Rumpty certificate only opens the tunnel. The VM itself still checks the SSH key, as it does for `rumpty ssh`. Make a key just for deploys, without a passphrase:
+
+```bash
+ssh-keygen -t ed25519 -N '' -C github-deploy -f rumpty-deploy
+```
+
+Then authorise the public key on each VM:
+
+- For a new VM, add it to your account (`rumpty ssh-key add`) and pass it to `rumpty vm create --ssh-key`.
+- For an existing VM, append it to the guest user's `~/.ssh/authorized_keys`:
+
+  ```bash
+  rumpty exec web-1 -- sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' < rumpty-deploy.pub
+  ```
+
+Add the contents of `rumpty-deploy` (the private key) to your repository as the secret `RUMPTY_SSH_KEY`, then delete the local copy. The action loads it into a private `ssh-agent` for the step and never writes it to disk.
 
 ## Create an API key
 
