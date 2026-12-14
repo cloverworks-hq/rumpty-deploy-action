@@ -51,7 +51,7 @@ jobs:
 | `source` | yes | | Local paths to upload, one per line, relative to the workspace. |
 | `target` | yes | | Absolute directory on the VM. Created if missing. |
 | `after-deploy` | no | | Script to run on the VM after the upload. |
-| `cli-version` | no | `1.5.0` | [Rumpty CLI release](https://github.com/cloverworks-hq/rumpty-cli/releases) to use. |
+| `cli-version` | no | `1.6.0` | [Rumpty CLI release](https://github.com/cloverworks-hq/rumpty-cli/releases) to use. |
 
 ## Outputs
 
@@ -227,12 +227,14 @@ An API key can act in every workspace you belong to. Use one key per repository,
 `@v1` follows compatible releases. For the strongest supply-chain guarantee, pin the action to a full commit SHA:
 
 ```yaml
-      - uses: cloverworks-hq/rumpty-deploy-action@<commit-sha> # v1.0.0
+      - uses: cloverworks-hq/rumpty-deploy-action@<commit-sha> # v1.1.0
 ```
 
 ## Security
 
 See [SECURITY.md](SECURITY.md) for how the action handles the key, the inputs and the CLI download, and how to report a vulnerability.
+
+The Rumpty SSH edge is verified against a host CA that the Rumpty API publishes over HTTPS (CLI 1.6.0 or newer, the default), and the CLI refuses to connect if it doesn't match. If the API ever sends no CA, the CLI falls back to trusting the edge on first use; see [SECURITY.md](SECURITY.md#known-limitations). The VM's own host key is still trusted on first use, but only inside the verified edge tunnel. On self-hosted runners, the runner user's `~/.ssh/config` applies to the VM login; see [SECURITY.md](SECURITY.md#known-limitations).
 
 ## License
 

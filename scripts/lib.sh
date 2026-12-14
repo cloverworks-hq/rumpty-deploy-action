@@ -93,7 +93,7 @@ MIN_CLI_VERSION=1.5.0
 validate_cli_version() {
   local v=${1#v} a b c ma mb mc
   if ! [[ $v =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]]; then
-    err "input 'cli-version' must look like 1.5.0"
+    err "input 'cli-version' must look like 1.6.0"
     return 1
   fi
   IFS=. read -r a b c <<<"$v"
@@ -162,7 +162,7 @@ validate_inputs() {
   validate_target "$TARGET" || return 1
   parse_sources "${INPUT_SOURCE-}" || return 1
   # shellcheck disable=SC2034 # read by callers
-  CLI_VERSION=$(validate_cli_version "$(trim "${INPUT_CLI_VERSION:-1.5.0}")") || return 1
+  CLI_VERSION=$(validate_cli_version "$(trim "${INPUT_CLI_VERSION:-1.6.0}")") || return 1
   if [ "${HAS_API_KEY-}" != "true" ] && [ -z "${RUMPTY_API_KEY-}" ]; then
     err "input 'api-key' is required: pass it from a secret, e.g. api-key: \${{ secrets.RUMPTY_API_KEY }}"
     return 1

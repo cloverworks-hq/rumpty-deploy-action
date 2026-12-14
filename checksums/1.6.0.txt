@@ -1,0 +1,4 @@
+7bd044f8a07cd1358eef8e394d5c21c9db121a7863057bc1d7d366a0ea656dfa  rumpty-cli_1.6.0_darwin_amd64.tar.gz
+383903e7ba4b65fd549d9e126036d7687391019608f2b96606087b7b9a9f2687  rumpty-cli_1.6.0_darwin_arm64.tar.gz
+0b97ebd1c692ca14bc2d59bd47beacdf9357c6a19e87a26da14d03fce05b3963  rumpty-cli_1.6.0_linux_amd64.tar.gz
+9dbdb3914fe44b869950d5dcd3edc1076293ae7276add3dfbf36128b67f2a426  rumpty-cli_1.6.0_linux_arm64.tar.gz

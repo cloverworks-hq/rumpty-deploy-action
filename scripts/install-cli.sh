@@ -17,7 +17,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO="cloverworks-hq/rumpty-cli"
 BASE_URL="https://github.com/${REPO}/releases/download"
 
-VERSION=$(validate_cli_version "$(trim "${INPUT_CLI_VERSION:-1.5.0}")") || exit 1
+VERSION=$(validate_cli_version "$(trim "${INPUT_CLI_VERSION:-1.6.0}")") || exit 1
 TAG="v${VERSION}"
 
 case "$(uname -s)" in

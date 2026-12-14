@@ -49,11 +49,22 @@ jobs:
           BIN: ${{ steps.install.outputs.bin }}
         run: |
           "$BIN" --version
+          "$BIN" --version | grep -q '^rumpty 1\.6\.0 '
+      - name: The oldest supported CLI still installs from its pinned checksums
+        id: install-min
+        env:
+          INPUT_CLI_VERSION: 1.5.0
+        run: scripts/install-cli.sh
+      - name: Oldest CLI runs
+        env:
+          BIN: ${{ steps.install-min.outputs.bin }}
+        run: |
+          "$BIN" --version
           "$BIN" --version | grep -q '^rumpty 1\.5\.0 '
       - name: A tampered pinned checksum is refused
         run: |
           cp -R . "$RUNNER_TEMP/tampered"
-          sed -i.bak -E 's/^[0-9a-f]{8}/00000000/' "$RUNNER_TEMP/tampered/checksums/1.5.0.txt"
+          sed -i.bak -E 's/^[0-9a-f]{8}/00000000/' "$RUNNER_TEMP/tampered/checksums/1.6.0.txt"
           if "$RUNNER_TEMP/tampered/scripts/install-cli.sh"; then
             echo "install accepted a wrong checksum"; exit 1
           fi
@@ -61,7 +72,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cp -R . "$RUNNER_TEMP/unpinned"
-          rm "$RUNNER_TEMP/unpinned/checksums/1.5.0.txt"
+          rm "$RUNNER_TEMP/unpinned/checksums/1.6.0.txt"
           if command -v cosign; then echo "cosign unexpectedly present"; exit 1; fi
           if "$RUNNER_TEMP/unpinned/scripts/install-cli.sh"; then
             echo "install accepted an unsigned, unpinned version"; exit 1
