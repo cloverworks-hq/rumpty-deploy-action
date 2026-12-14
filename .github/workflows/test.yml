@@ -1,0 +1,125 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck --version && shellcheck -x scripts/*.sh tests/*.sh
+
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validation, checksum and stub-CLI deploy tests
+        run: bash tests/test.sh
+
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned CLI
+        id: install
+        run: scripts/install-cli.sh
+      - name: CLI runs
+        env:
+          BIN: ${{ steps.install.outputs.bin }}
+        run: |
+          "$BIN" --version
+          "$BIN" --version | grep -q '^rumpty 1\.5\.0 '
+      - name: A tampered pinned checksum is refused
+        run: |
+          cp -R . "$RUNNER_TEMP/tampered"
+          sed -i.bak -E 's/^[0-9a-f]{8}/00000000/' "$RUNNER_TEMP/tampered/checksums/1.5.0.txt"
+          if "$RUNNER_TEMP/tampered/scripts/install-cli.sh"; then
+            echo "install accepted a wrong checksum"; exit 1
+          fi
+
+  # Runs the action itself with inputs that must be refused, and with a fake
+  # key that the API must reject. Needs no secrets.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: relative-target
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: not-a-real-key
+          workspace: example
+          vm: example
+          source: README.md
+          target: relative/path
+      - id: missing-source
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: not-a-real-key
+          workspace: example
+          vm: example
+          source: does-not-exist
+          target: /srv/app
+      - id: injection-in-target
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: not-a-real-key
+          workspace: example
+          vm: example
+          source: README.md
+          target: /srv/$(touch /tmp/pwned)
+      - id: empty-key
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: ""
+          workspace: example
+          vm: example
+          source: README.md
+          target: /srv/app
+      - id: fake-key
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: rk_not_a_real_key
+          workspace: example
+          vm: example
+          source: README.md
+          target: /srv/app
+          after-deploy: echo should not run
+      - name: All of the above failed, and nothing was injected
+        env:
+          A: ${{ steps.relative-target.outcome }}
+          B: ${{ steps.missing-source.outcome }}
+          C: ${{ steps.injection-in-target.outcome }}
+          D: ${{ steps.empty-key.outcome }}
+          E: ${{ steps.fake-key.outcome }}
+        run: |
+          echo "relative-target=$A missing-source=$B injection-in-target=$C empty-key=$D fake-key=$E"
+          for o in "$A" "$B" "$C" "$D" "$E"; do test "$o" = failure; done
+          test ! -e /tmp/pwned

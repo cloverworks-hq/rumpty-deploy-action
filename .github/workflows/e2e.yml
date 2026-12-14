@@ -1,0 +1,125 @@
+# Manual end-to-end test against a real VM. Needs the repository secret
+# RUMPTY_API_KEY (an API key for the workspace below). It deploys a small Node
+# app behind nginx, checks it answers, checks that special characters in
+# after-deploy survive, and checks that a failing after-deploy fails the step.
+name: e2e
+
+on:
+  workflow_dispatch:
+    inputs:
+      workspace:
+        description: Workspace slug
+        required: true
+      vm:
+        description: Name of a disposable test VM (Ubuntu). It will get node, nginx and a systemd unit.
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Stamp the build
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: printf '%s\n' "$RUN_ID" > tests/e2e/app/version.txt
+
+      - name: Deploy Node app behind nginx
+        id: deploy
+        uses: ./
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: ${{ inputs.workspace }}
+          vm: ${{ inputs.vm }}
+          source: tests/e2e/app/
+          target: /srv/rumpty-e2e
+          after-deploy: |
+            if ! command -v node >/dev/null || ! command -v nginx >/dev/null; then
+              sudo apt-get -o DPkg::Lock::Timeout=300 update -qq
+              sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq nodejs nginx curl
+            fi
+            sudo install -m 0644 rumpty-hello.service /etc/systemd/system/rumpty-hello.service
+            sudo install -m 0644 nginx.conf /etc/nginx/sites-available/rumpty-hello
+            sudo ln -sf /etc/nginx/sites-available/rumpty-hello /etc/nginx/sites-enabled/default
+            sudo systemctl daemon-reload
+            sudo systemctl enable rumpty-hello
+            sudo systemctl restart rumpty-hello
+            sudo nginx -t
+            sudo systemctl enable --now nginx
+            sudo systemctl reload nginx
+
+      - name: Verify the app answers through nginx
+        uses: ./
+        env:
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: ${{ inputs.workspace }}
+          vm: ${{ inputs.vm }}
+          source: tests/e2e/app/version.txt
+          target: /srv/rumpty-e2e
+          after-deploy: |
+            want="hello from rumpty $(cat version.txt)"
+            for i in $(seq 1 15); do
+              got=$(curl -fsS http://localhost/ || true)
+              [ "$got" = "$want" ] && { echo "OK: $got"; exit 0; }
+              sleep 2
+            done
+            echo "expected '$want', got '$got'"
+            exit 1
+
+      - name: Special characters in after-deploy survive
+        uses: ./
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: ${{ inputs.workspace }}
+          vm: ${{ inputs.vm }}
+          source: tests/e2e/app/version.txt
+          target: /srv/rumpty-e2e
+          # The heredoc body must reach the VM byte for byte. The hash is the
+          # SHA-256 of that line (without a trailing newline).
+          after-deploy: |
+            v=$(cat <<'EOF'
+            it's "double" $HOME ${HOME} `id` $(id) \n \\ ; | & > < * ? ~ # % ! '"' ::error::x %0A
+            EOF
+            )
+            got=$(printf '%s' "$v" | sha256sum | cut -d' ' -f1)
+            if [ "$got" != 7e1d387d96e03b29dac69c3bf8535a61e4b5346e408cbf1007c021c2182ab4a6 ]; then
+              printf 'mangled: [%s]\n' "$v"
+              exit 1
+            fi
+            echo "special characters OK; HOME expands on the VM: $HOME"
+
+      - name: Failing after-deploy (must fail)
+        id: failing
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: ${{ inputs.workspace }}
+          vm: ${{ inputs.vm }}
+          source: tests/e2e/app/version.txt
+          target: /srv/rumpty-e2e
+          after-deploy: |
+            echo "about to fail on purpose"
+            exit 7
+            echo "must not run"
+
+      - name: Check the failing deploy failed
+        env:
+          OUTCOME: ${{ steps.failing.outcome }}
+          DURATION: ${{ steps.deploy.outputs.duration }}
+        run: |
+          echo "first deploy took ${DURATION}s"
+          test "$OUTCOME" = failure

@@ -1,0 +1,72 @@
+name: Rumpty Deploy
+description: Deploy files to a RumptyCloud VM through the Rumpty tunnel. No public IP or open SSH port needed.
+author: Cloverworks
+branding:
+  icon: upload-cloud
+  color: orange
+
+inputs:
+  api-key:
+    description: Rumpty API key. Always pass it from a secret, e.g. secrets.RUMPTY_API_KEY.
+    required: true
+  workspace:
+    description: Workspace slug the VM belongs to.
+    required: true
+  vm:
+    description: VM name or id.
+    required: true
+  source:
+    description: Local paths to upload, one per line, relative to the workspace. A directory is copied into target as a subdirectory; end it with "/" to copy its contents instead.
+    required: true
+  target:
+    description: Absolute directory on the VM to upload into. Created if missing.
+    required: true
+  after-deploy:
+    description: Optional script run on the VM after the upload, with bash -euo pipefail, from the target directory.
+    required: false
+    default: ""
+  cli-version:
+    description: Rumpty CLI release to use.
+    required: false
+    default: "1.5.0"
+
+outputs:
+  duration:
+    description: Seconds the deploy took (upload and after-deploy).
+    value: ${{ steps.deploy.outputs.duration }}
+
+runs:
+  using: composite
+  steps:
+    # Inputs are passed through env only, never inlined into the scripts.
+    - name: Validate inputs
+      shell: bash
+      env:
+        HAS_API_KEY: ${{ inputs.api-key != '' }}
+        INPUT_WORKSPACE: ${{ inputs.workspace }}
+        INPUT_VM: ${{ inputs.vm }}
+        INPUT_SOURCE: ${{ inputs.source }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_CLI_VERSION: ${{ inputs.cli-version }}
+      run: '"$GITHUB_ACTION_PATH/scripts/validate.sh"'
+
+    - name: Install Rumpty CLI
+      id: install
+      shell: bash
+      env:
+        INPUT_CLI_VERSION: ${{ inputs.cli-version }}
+      run: '"$GITHUB_ACTION_PATH/scripts/install-cli.sh"'
+
+    - name: Deploy
+      id: deploy
+      shell: bash
+      env:
+        RUMPTY_API_KEY: ${{ inputs.api-key }}
+        RUMPTY_BIN: ${{ steps.install.outputs.bin }}
+        INPUT_WORKSPACE: ${{ inputs.workspace }}
+        INPUT_VM: ${{ inputs.vm }}
+        INPUT_SOURCE: ${{ inputs.source }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_AFTER_DEPLOY: ${{ inputs.after-deploy }}
+        INPUT_CLI_VERSION: ${{ inputs.cli-version }}
+      run: '"$GITHUB_ACTION_PATH/scripts/deploy.sh"'

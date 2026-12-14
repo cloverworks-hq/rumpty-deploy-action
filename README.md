@@ -1,0 +1,200 @@
+# Rumpty Deploy
+
+A GitHub Action that deploys files to a [RumptyCloud](https://rumptycloud.com) VM and runs a script there afterwards.
+
+RumptyCloud VMs have no public IP by default, so actions that SSH to port 22 (such as `appleboy/scp-action`) time out. This action uses the [Rumpty CLI](https://github.com/cloverworks-hq/rumpty-cli) instead. The CLI reaches the VM through the Rumpty tunnel with a short-lived SSH certificate. You don't need a public IP, an open port or an SSH key in your secrets.
+
+## Quick start
+
+1. [Create an API key](#create-an-api-key) and add it to your repository as the secret `RUMPTY_API_KEY` (**Settings → Secrets and variables → Actions**).
+2. Add a workflow:
+
+```yaml
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: npm ci && npm run build
+
+      - uses: cloverworks-hq/rumpty-deploy-action@v1
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: my-workspace-slug
+          vm: web-1
+          source: dist/
+          target: /var/www/web-1
+          after-deploy: sudo systemctl reload nginx
+```
+
+## Inputs
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `api-key` | yes | | Rumpty API key. Always pass it from a secret. |
+| `workspace` | yes | | Workspace slug the VM belongs to. |
+| `vm` | yes | | VM name or id. |
+| `source` | yes | | Local paths to upload, one per line, relative to the workspace. |
+| `target` | yes | | Absolute directory on the VM. Created if missing. |
+| `after-deploy` | no | | Script to run on the VM after the upload. |
+| `cli-version` | no | `1.5.0` | [Rumpty CLI release](https://github.com/cloverworks-hq/rumpty-cli/releases) to use. |
+
+## Outputs
+
+| Output | Description |
+|---|---|
+| `duration` | Seconds the deploy took (upload and after-deploy). |
+
+## How it works
+
+1. Downloads the Rumpty CLI release for the runner (Linux x64/arm64 or macOS) and verifies its SHA-256. The checksums for the default version are pinned in this action. The action refuses to run a download that doesn't match.
+2. Creates `target` on the VM if it's missing. If the guest user can't create it (for example under `/var/www`), the action uses passwordless `sudo` to create it and hands it to the guest user.
+3. Copies each `source` into `target`. The CLI uses rsync, and falls back to scp when rsync is missing.
+4. Uploads `after-deploy` as a file and runs it with `bash -euo pipefail` from the `target` directory, then deletes it.
+
+The step fails with a clear message when any of these fail. The remote output is shown in the job log.
+
+### Sources
+
+- `dist` copies the directory itself, so you get `target/dist/...`.
+- `dist/` copies its contents, so you get `target/...`. This follows rsync's rules. If the VM has no rsync and the CLI falls back to scp, a trailing slash is ignored and the directory itself is copied.
+- List several paths on separate lines. Globs are not expanded. Paths must exist, must not start with `-`, and must not contain `:`.
+
+### Target
+
+`target` must be an absolute path made of letters, digits and `. _ / @ + = , -`. It can't contain spaces, quotes, `..` or shell characters, and it can't be `/`.
+
+### After-deploy
+
+- The script reaches the VM byte for byte. Quotes, `$`, backticks and multiple lines are all safe.
+- It runs with `bash -euo pipefail`, so the first failing command stops it and fails the step with the script's exit code.
+- It runs as the VM's guest user. Use `sudo` for system changes.
+- It is not a login shell, so tools that `~/.profile` adds to `PATH` (such as nvm) need their full path or `bash -lc '...'`.
+- GitHub expands `${{ ... }}` expressions in your workflow before the action runs. Don't put secrets into the script that way unless you mean to send them to the VM.
+
+## Examples
+
+### Node app behind nginx
+
+Deploy the app, install Node and nginx on the first run, and restart the app on every deploy.
+
+```yaml
+      - uses: cloverworks-hq/rumpty-deploy-action@v1
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: my-workspace-slug
+          vm: web-1
+          source: |
+            server.js
+            package.json
+            package-lock.json
+            deploy/
+          target: /srv/app
+          after-deploy: |
+            if ! command -v node >/dev/null || ! command -v nginx >/dev/null; then
+              sudo apt-get update -qq
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm nginx
+            fi
+            npm ci --omit=dev
+            sudo install -m 0644 app.service /etc/systemd/system/app.service
+            sudo install -m 0644 nginx.conf /etc/nginx/sites-available/app
+            sudo ln -sf /etc/nginx/sites-available/app /etc/nginx/sites-enabled/default
+            sudo systemctl daemon-reload
+            sudo systemctl enable app
+            sudo systemctl restart app
+            sudo nginx -t && sudo systemctl reload nginx
+```
+
+`deploy/` holds `app.service` (a systemd unit that runs `node /srv/app/server.js`) and `nginx.conf`, which proxies port 80 to the app:
+
+```nginx
+server {
+    listen 80 default_server;
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+The trailing slash on `deploy/` puts both files directly in `/srv/app`. To reach the app from the internet, [expose port 80](https://docs.rumptycloud.com/virtual-machines/settings#exposed-ports) on the VM (`rumpty vm expose`).
+
+### Docker Compose
+
+```yaml
+      - uses: cloverworks-hq/rumpty-deploy-action@v1
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: my-workspace-slug
+          vm: app-1
+          source: |
+            compose.yaml
+            .env.production
+          target: /srv/stack
+          after-deploy: |
+            mv .env.production .env
+            sudo docker compose pull
+            sudo docker compose up -d --remove-orphans
+            sudo docker image prune -f
+```
+
+Install Docker on the VM once first (`curl -fsSL https://get.docker.com | sudo sh`). The script runs from `target`, so `docker compose` finds `compose.yaml`.
+
+### Several VMs
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1        # one VM at a time; remove to deploy all at once
+      matrix:
+        vm: [web-1, web-2, web-3]
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm run build
+      - uses: cloverworks-hq/rumpty-deploy-action@v1
+        with:
+          api-key: ${{ secrets.RUMPTY_API_KEY }}
+          workspace: my-workspace-slug
+          vm: ${{ matrix.vm }}
+          source: dist/
+          target: /var/www/app
+          after-deploy: sudo systemctl reload nginx
+```
+
+## Create an API key
+
+In the console, open **Manage Profile → My profile → Personal API keys**, name the key (for example `github-deploy`), choose an expiry and copy the token. It is shown only once. Or use the CLI:
+
+```bash
+rumpty api-key create "github-deploy" --expires-days 90
+```
+
+Add the token to your repository as the secret `RUMPTY_API_KEY`. The action needs the `runtime.connect` permission, plus `workspace.read` when you pass a VM id. Both are in the default set. See [API keys](https://docs.rumptycloud.com/settings/api-keys).
+
+An API key can act in every workspace you belong to. Use one key per repository, give it an expiry, and revoke it when the repository no longer deploys.
+
+## Pinning
+
+`@v1` follows compatible releases. For the strongest supply-chain guarantee, pin the action to a full commit SHA:
+
+```yaml
+      - uses: cloverworks-hq/rumpty-deploy-action@<commit-sha> # v1.0.0
+```
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for how the action handles the key, the inputs and the CLI download, and how to report a vulnerability.
+
+## License
+
+[Apache 2.0](LICENSE)

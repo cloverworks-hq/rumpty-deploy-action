@@ -1,0 +1,12 @@
+[Unit]
+Description=rumpty-deploy-action e2e app
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/node /srv/rumpty-e2e/server.js
+Environment=PORT=3000
+DynamicUser=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
