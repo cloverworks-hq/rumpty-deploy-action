@@ -139,7 +139,7 @@ server {
 }
 ```
 
-The trailing slash on `deploy/` puts both files directly in `/srv/app`. To reach the app from the internet, [expose port 80](https://docs.rumptycloud.com/virtual-machines/settings#exposed-ports) on the VM (`rumpty vm expose`).
+The trailing slash on `deploy/` puts both files directly in `/srv/app`. To reach the app from the internet, [expose port 80](https://rumptycloud.com/docs/virtual-machines/settings#exposed-ports) on the VM (`rumpty vm expose`).
 
 ### Docker Compose
 
@@ -218,7 +218,7 @@ In the console, open **Manage Profile → My profile → Personal API keys**, na
 rumpty api-key create "github-deploy" --expires-days 90
 ```
 
-Add the token to your repository as the secret `RUMPTY_API_KEY`. The action needs the `runtime.connect` permission, plus `workspace.read` when you pass a VM id. Both are in the default set. See [API keys](https://docs.rumptycloud.com/settings/api-keys).
+Add the token to your repository as the secret `RUMPTY_API_KEY`. The action needs the `runtime.connect` permission, plus `workspace.read` when you pass a VM id. Both are in the default set. See [API keys](https://rumptycloud.com/docs/settings/api-keys).
 
 An API key can act in every workspace you belong to. Use one key per repository, give it an expiry, and revoke it when the repository no longer deploys.
 
